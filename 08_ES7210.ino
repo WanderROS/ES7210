@@ -6,14 +6,20 @@
 #include "Arduino_GFX_Library.h"
 
 
+
 #define VAD_SAMPLE_RATE_HZ 16000
 #define VAD_FRAME_LENGTH_MS 30
 #define VAD_BUFFER_LENGTH (VAD_FRAME_LENGTH_MS * VAD_SAMPLE_RATE_HZ / 1000)
 #define I2S_CH I2S_NUM_1
+#define RECORD_TIME_MS 3000
+#define RECORD_BUFFER_SIZE (VAD_SAMPLE_RATE_HZ * RECORD_TIME_MS / 1000)
 
 int16_t *vad_buff;
+int16_t *record_buff;
 vad_handle_t vad_inst;
 size_t bytes_read;
+bool recording = false;
+int record_index = 0;
 
 Arduino_XCA9554SWSPI *expander = new Arduino_XCA9554SWSPI(
   7,
@@ -71,7 +77,7 @@ void setup() {
   ret_val |= es7210_adc_config_i2s(cfg.codec_mode, &cfg.i2s_iface);
   ret_val |= es7210_adc_set_gain(
     (es7210_input_mics_t)(ES7210_INPUT_MIC1 | ES7210_INPUT_MIC2),
-    (es7210_gain_value_t)GAIN_0DB);
+    (es7210_gain_value_t)GAIN_30DB);
   ret_val |= es7210_adc_set_gain(
     (es7210_input_mics_t)(ES7210_INPUT_MIC3 | ES7210_INPUT_MIC4),
     (es7210_gain_value_t)GAIN_37_5DB);
@@ -109,7 +115,8 @@ void setup() {
 
   vad_inst = vad_create(VAD_MODE_0);
   vad_buff = (int16_t *)malloc(VAD_BUFFER_LENGTH * sizeof(short));
-  if (vad_buff == NULL) {
+  record_buff = (int16_t *)malloc(RECORD_BUFFER_SIZE * sizeof(short));
+  if (vad_buff == NULL || record_buff == NULL) {
     while (1) {
       Serial.println("Memory allocation failed!");
       delay(1000);
@@ -119,11 +126,49 @@ void setup() {
 
 void loop() {
   i2s_read(I2S_CH, (char *)vad_buff, VAD_BUFFER_LENGTH * sizeof(short), &bytes_read, portMAX_DELAY);
-  // Feed samples to the VAD process and get the result
   vad_state_t vad_state = vad_process(vad_inst, vad_buff, VAD_SAMPLE_RATE_HZ, VAD_FRAME_LENGTH_MS);
-  if (vad_state == VAD_SPEECH) {
-    Serial.print(millis());
-    Serial.println("Speech detected");
+  
+  if (vad_state == VAD_SPEECH && !recording) {
+    Serial.println("Recording started...");
+    recording = true;
+    record_index = 0;
   }
+  
+  if (recording) {
+    for (int i = 0; i < VAD_BUFFER_LENGTH && record_index < RECORD_BUFFER_SIZE; i++) {
+      record_buff[record_index++] = vad_buff[i];
+    }
+    
+    if (record_index >= RECORD_BUFFER_SIZE) {
+      Serial.println("=== WAV HEX START ===");
+      
+      // WAV文件头(十六进制)
+      Serial.print("52494646"); // "RIFF"
+      uint32_t fileSize = 36 + RECORD_BUFFER_SIZE * 2;
+      Serial.printf("%02X%02X%02X%02X", fileSize&0xFF, (fileSize>>8)&0xFF, (fileSize>>16)&0xFF, (fileSize>>24)&0xFF);
+      Serial.print("57415645"); // "WAVE"
+      Serial.print("666D7420"); // "fmt "
+      Serial.print("10000000"); // fmtSize=16
+      Serial.print("0100");     // audioFormat=1
+      Serial.print("0100");     // channels=1
+      Serial.print("803E0000"); // sampleRate=16000
+      Serial.print("007D0000"); // byteRate=32000
+      Serial.print("0200");     // blockAlign=2
+      Serial.print("1000");     // bitsPerSample=16
+      Serial.print("64617461"); // "data"
+      uint32_t dataSize = RECORD_BUFFER_SIZE * 2;
+      Serial.printf("%02X%02X%02X%02X", dataSize&0xFF, (dataSize>>8)&0xFF, (dataSize>>16)&0xFF, (dataSize>>24)&0xFF);
+      
+      // 音频数据(十六进制)
+      for (int i = 0; i < RECORD_BUFFER_SIZE; i++) {
+        Serial.printf("%02X%02X", record_buff[i]&0xFF, (record_buff[i]>>8)&0xFF);
+      }
+      
+      Serial.println();
+      Serial.println("=== WAV HEX END ===");
+      recording = false;
+    }
+  }
+  
   delay(5);
 }
