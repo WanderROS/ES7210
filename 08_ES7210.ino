@@ -2,10 +2,12 @@
 #include <driver/i2s.h>
 #include <esp_vad.h>
 #include "es7210.h"
-#include "pin_config.h"
-#include "Arduino_GFX_Library.h"
 
-
+#define PIN_ES7210_BCLK       16
+#define PIN_ES7210_LRCK       7
+#define PIN_ES7210_DIN        15
+#define PIN_ES7210_MCLK       5
+#define PIN_ES8311_DOUT       6
 
 #define VAD_SAMPLE_RATE_HZ 16000
 #define VAD_FRAME_LENGTH_MS 30
@@ -21,13 +23,6 @@ size_t bytes_read;
 bool recording = false;
 int record_index = 0;
 
-Arduino_XCA9554SWSPI *expander = new Arduino_XCA9554SWSPI(
-  7,
-  0,
-  2,
-  1,
-  &Wire,
-  0x20);
 
 void setup() {
 
@@ -38,20 +33,6 @@ void setup() {
   // 初始化I2C
   Wire.begin(8, 18);
   Wire.setClock(100000); // 设置较低的I2C时钟频率
-  
-  // 扩展器电源控制
-  expander->pinMode(3, OUTPUT);
-  expander->digitalWrite(3, HIGH);
-  delay(500); // 增加延时确保电源稳定
-  
-  // 扫描I2C设备
-  Serial.println("Scanning I2C devices...");
-  for (uint8_t addr = 0x40; addr <= 0x43; addr++) {
-    Wire.beginTransmission(addr);
-    if (Wire.endTransmission() == 0) {
-      Serial.printf("Found ES7210 at address: 0x%02X\n", addr);
-    }
-  }
 
   uint32_t ret_val = ESP_OK;
 
